@@ -1,0 +1,5 @@
+<launch>
+    <node pkg="manu_pkg" exec="talker" name="talker_renamed1" namespace="namespace_app1">
+        <remap from="chatter" to="chatter_app1"/>
+    </node>
+</launch>
