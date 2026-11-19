@@ -13,11 +13,14 @@
 #include "std_msgs/msg/float32_multi_array.hpp"
 #include "geometry_msgs/msg/point_stamped.hpp"
 
+constexpr int64_t PSCON_TIMEOUT_MS = 200;
+
 Can_Node::Can_Node() : Node("can_manu_node"){
   RCLCPP_INFO(this->get_logger(),"Can_manu node start");
   running_ = true;
   publisher_ =
         this->create_publisher<std_msgs::msg::UInt16>("can_data",10);
+  wheel_delta_pub_ = this->create_publisher<std_msgs::msg::Int16MultiArray>("wheel_deltas",10);
   subscription_ =
         this->create_subscription<std_msgs::msg::UInt64>("pscon_data",10,std::bind(&Can_Node::con_callback,this,std::placeholders::_1));
   rpi_spi_set();
@@ -42,6 +45,7 @@ void Can_Node::can_thread(){
   can_send_data[1] = 0x00;
   can_send_data[2] = 0x00;
   arm_send_ok = 0;
+  bool pscon_stale = false;
   while (running_ == true){
     std::this_thread::sleep_for(std::chrono::microseconds(10000));
     // can_R(7);
@@ -76,7 +80,7 @@ void Can_Node::can_thread(){
       }
     }
     else{
-      if (abs((int)((ps_data>>(8*2)) & 0xFF)) > 20 || abs((int)((ps_data>>(8*3)) & 0xFF)) > 20){ //25→20
+      if (abs((int)(int8_t)((ps_data>>(8*2)) & 0xFF)) > 20 || abs((int)(int8_t)((ps_data>>(8*3)) & 0xFF)) > 20){ //25→20
         can_send_data[0] = 0b11110000;
         can_send_data[1] = ((ps_data>>(8*2)) & 0xFF);//y
         can_send_data[2] = ((ps_data>>(8*3)) & 0xFF);//x
@@ -88,6 +92,26 @@ void Can_Node::can_thread(){
         can_send_data[2] = 0b00000000;
       }
     }
+    const auto last_rx_ns = last_rx_ns_.load();
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool stale = last_rx_ns == 0 || now_ns - last_rx_ns > PSCON_TIMEOUT_MS * 1000000;
+    if (stale != pscon_stale){
+      if (stale){
+        RCLCPP_WARN(this->get_logger(),"pscon_data timeout: stop");
+      }
+      else{
+        RCLCPP_INFO(this->get_logger(),"pscon_data resumed");
+      }
+      pscon_stale = stale;
+    }
+    if (stale){
+      can_send_data[0] = 0b00110000;
+      can_send_data[1] = 0;
+      can_send_data[2] = 0;
+    }
+    can_T(MOTORDRIVER4_STEER, 3);
+    can_T(MOTORDRIVER4_RUN, 3);
   }
 }
 
@@ -97,6 +121,8 @@ void Can_Node::con_callback(const std_msgs::msg::UInt64::SharedPtr msg){
   cross_data = ((ps_data>>(8)) & 0xFF);//十字
   sequence_data = ((ps_data>>24) & 0xFF);//シーケンス
   turn_speed_data = ((ps_data>>40) & 0xFF);//旋回速度の大きさ(0〜100)
+  last_rx_ns_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 void Can_Node::rpi_spi_set(){
@@ -260,10 +286,12 @@ void Can_Node::can_T(uint16_t can_id,int can_data_langh){
   do{
     MCP2517FD_spi_read(C1FIFOSTA1,4);
     // printf("no_space\r\n");
-  }while (((read_data[0] >> 0) & 0x01) != 0x01);//TFNRFNIF=1(空きあり確認)
+  }while (((read_data[0] >> 0) & 0x01) != 0x01 && running_);//TFNRFNIF=1(空きあり確認)
+  if (!running_) return;
   do{
     MCP2517FD_spi_read(C1FIFOCON1,4);
-  }while (((read_data[1] >> 1) & 0x01) != 0x00);//TXREQ=0(送信中でない)
+  }while (((read_data[1] >> 1) & 0x01) != 0x00 && running_);//TXREQ=0(送信中でない)
+  if (!running_) return;
   MCP2517FD_spi_read(C1FIFOUA1, 4);//ユーザーアドレス確認
   fifo1_emp_address = 0x0000;
   fifo1_emp_address |= ((0x04+read_data[1]) & 0b00001111) << 8;
@@ -293,7 +321,8 @@ void Can_Node::can_T(uint16_t can_id,int can_data_langh){
   do{
     MCP2517FD_spi_read(C1FIFOCON1,4);
     // printf("not_sended\r\n");
-  }while (((read_data[1] >> 1) & 0x01) != 0x00);//TXREQ=0(送信完了確認)
+  }while (((read_data[1] >> 1) & 0x01) != 0x00 && running_);//TXREQ=0(送信完了確認)
+  if (!running_) return;
   // printf("Sended!\r\n");
 }
 
