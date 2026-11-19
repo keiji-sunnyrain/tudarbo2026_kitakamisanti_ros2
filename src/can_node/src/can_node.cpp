@@ -1,4 +1,4 @@
-#include "can_node/torobo_can_id.h"
+#include "can_node/tudarobo_can_id.h"
 #include "can_node/can_node.hpp"
 #include <linux/spi/spidev.h>
 #include <fcntl.h>
@@ -18,14 +18,8 @@ Can_Node::Can_Node() : Node("can_manu_node"){
   running_ = true;
   publisher_ =
         this->create_publisher<std_msgs::msg::UInt16>("can_data",10);
-  wheel_delta_pub_ =
-        this->create_publisher<std_msgs::msg::Int16MultiArray>("wheel_deltas",10);
   subscription_ =
         this->create_subscription<std_msgs::msg::UInt64>("pscon_data",10,std::bind(&Can_Node::con_callback,this,std::placeholders::_1));
-  subscription_lider =
-        this->create_subscription<geometry_msgs::msg::PointStamped>("/circle_center",10,std::bind(&Can_Node::lider_callback,this,std::placeholders::_1));
-  subscription_gain =
-        this->create_subscription<std_msgs::msg::Float32MultiArray>("/robot/pid_gain",10,std::bind(&Can_Node::gain_callback,this,std::placeholders::_1));
   rpi_spi_set();
   RCLCPP_INFO(this->get_logger(),"spi done");
   worker_ = std::thread(&Can_Node::can_thread, this);
@@ -48,12 +42,9 @@ void Can_Node::can_thread(){
   can_send_data[1] = 0x00;
   can_send_data[2] = 0x00;
   arm_send_ok = 0;
-  // std_msgs::msg::UInt16 tx_msg;
-  // publisher_->publish(tx_msg);
   while (running_ == true){
     std::this_thread::sleep_for(std::chrono::microseconds(10000));
-    can_R(7);
-    // [0]0b00000011:アーム→ラズパイ 0b00001100:ベル直→ラズパイ
+    // can_R(7);
     // [1]0b00001111:完了返信
     if (arm_send_ok==1 && (((can_read_data[0]&0xFF)==0b00000011)||((can_read_data[0]&0xFF)==0b00001100)) && ((can_read_data[1]&0xFF)==0b00001111)){
       printf("arm_ok\r\n");
@@ -97,126 +88,6 @@ void Can_Node::can_thread(){
         can_send_data[2] = 0b00000000;
       }
     }
-    // -------------lider補正(lider_callbackからの保留分)---------------
-    if (lider_pending_){
-      lider_pending_ = false;
-      printf("x:%f y:%f\r\n", lider_x_, lider_y_);
-      can_send_data[0] = 0b00110001;
-      can_send_data[1] = (((int8_t)lider_x_)&0xFF);
-      can_send_data[2] = (((int8_t)lider_y_)&0xFF);
-      can_T(MOTORDRIVER4_RUN,3);
-    }
-    else{
-      can_T(MOTORDRIVER4_RUN,3);
-      can_send_data[0] = 0b00000000;
-      can_send_data[1] = 0b00000000;
-    }
-    // -------------アームボタン---------------
-    // if (((bt_data&0xFF) != 0b00000000) && arm_send_ok==0){
-    if (((bt_data&0xFF) != 0b00000000)){
-      can_send_data[0] = 0b11110000;
-      if (((bt_data>>3)&0b00000001) == 0b00000001){
-        // 初期:X
-        can_send_data[1] = 0b00000001;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        bt_data = 0x00;
-      }
-      else if (((bt_data>>1)&0b00000001) == 0b00000001){
-        // 回収:B
-        can_send_data[1] = 0b00000010;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        bt_data = 0x00;
-      }
-      else if (((bt_data>>6)&0b00000001) == 0b00000001){
-        // 降下微調整:LT
-        can_send_data[1] = 0b00000011;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        bt_data = 0x00;
-      }
-      else if (((bt_data>>4)&0b00000001) == 0b00000001){
-        // アーム移動強制ストップ:LB
-        can_send_data[1] = 0b00001001;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        bt_data = 0x00;
-      }
-      else if (((bt_data>>0)&0b00000001) == 0b00000001){
-        // 吸引切る(設置):A
-        can_send_data[1] = 0b00000101;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        bt_data = 0x00;
-      }
-      print_byte_binary(can_send_data[1]);
-    }
-    // -------------アームクロスボタン---------------
-    // if (((cross_data&0xFF) != 0b00000000)){
-    if (((cross_data&0xFF) != 0b00000000)){
-      can_send_data[0] = 0b11110000;
-      if (((cross_data>>7)&0b00000001) == 0b00000001){
-        // ベル直設置:上
-        can_send_data[1] = 0b00000100;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        printf("arm_send1\r\n");
-      }
-      else if (((cross_data>>6)&0b00000001) == 0b00000001){
-        // 2個めボール置き場:右
-        can_send_data[1] = 0b00001000;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        printf("arm_send2\r\n");
-      }
-      else if (((cross_data>>5)&0b00000001) == 0b00000001){
-        // 城門設置高さ:左
-        can_send_data[1] = 0b00000111;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        printf("arm_send3\r\n");
-      }
-      else if (((cross_data>>4)&0b00000001) == 0b00000001){
-        // 関所設置高さ:下
-        can_send_data[1] = 0b00000110;
-        can_T(MOTORDRIVER4_ARM,2);
-        arm_send_ok=1;
-        printf("arm_send3\r\n");
-      }
-      // printf("arm_send\r\n");
-    }
-    // -------------ベル直---------------
-    // if (((bt_data&0xFF) != 0b00000000) && arm_send_ok==0){
-    if (((bt_data&0xFF) != 0b00000000)){
-      can_send_data[0] = 0b11110000;
-      if (((bt_data>>2)&0b00000001) == 0b00000001){
-        // 射出:Y
-        can_send_data[1] = 0b00000001;
-        can_T(MOTORDRIVER4_LONCH,2);
-        bt_data = 0x00;
-      }
-      else if (((bt_data>>5)&0b00000001) == 0b00000001){
-        // 手動位置調整:RB
-        can_send_data[1] = 0b00000010;
-        can_T(MOTORDRIVER4_LONCH,2);
-        bt_data = 0x00;
-      }
-    }
-    // -------------シーケンス移動---------------
-    if ((sequence_data && 0xFF) != 0x00){
-      /* code */
-    }
-    // -------------PIDゲイン設定(gain_callbackからの保留分)---------------
-    if (gain_pending_){
-      gain_pending_ = false;
-      int16_t val16 = (int16_t)(gain_value_*100.0f);
-      can_send_data[0] = 0b01000000;
-      can_send_data[1] = (uint8_t)gain_idx_;
-      can_send_data[2] = (val16>>8) & 0xFF;
-      can_send_data[3] = val16 & 0xFF;
-      can_T(MOTORDRIVER4_RUN,4);
-    }
   }
 }
 
@@ -226,25 +97,6 @@ void Can_Node::con_callback(const std_msgs::msg::UInt64::SharedPtr msg){
   cross_data = ((ps_data>>(8)) & 0xFF);//十字
   sequence_data = ((ps_data>>24) & 0xFF);//シーケンス
   turn_speed_data = ((ps_data>>40) & 0xFF);//旋回速度の大きさ(0〜100)
-}
-
-void Can_Node::lider_callback(const geometry_msgs::msg::PointStamped::SharedPtr msg){
-  // ボール回収位置補正起動:RT。can_T()はcan_thread()の中でしか呼ばない方針のため、
-  // ここでは値を保存してフラグを立てるだけ。実際の送信はcan_thread()側で行う
-  // (can_T()は共有バッファとSPIバスを直接触るため、複数スレッドから同時に呼ばない)
-  lider_x_ = msg->point.x;
-  lider_y_ = msg->point.y;
-  lider_pending_ = true;
-}
-
-void Can_Node::gain_callback(const std_msgs::msg::Float32MultiArray::SharedPtr msg){
-  // 直進補正PIDゲインの設定(スマホ /robot/pid_gain より)。data=[gain_index, value]
-  // gain_index: 0=Kp 1=Ki 2=Kd 3=補正上限(CORR_MAX) 4=符号(SIGN)
-  // lider_callback同様、送信はcan_thread()側で行う
-  if (msg->data.size() < 2) return;
-  gain_idx_ = (int)msg->data[0];
-  gain_value_ = msg->data[1];
-  gain_pending_ = true;
 }
 
 void Can_Node::rpi_spi_set(){
