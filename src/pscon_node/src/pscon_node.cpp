@@ -5,10 +5,14 @@
 #include <unistd.h>
 #include <cstring>
 #include <cstdint>
+#include <chrono>
 #include <iostream>
 #include "std_msgs/msg/u_int8.hpp"
 #include "std_msgs/msg/u_int64.hpp"
 #include "sensor_msgs/msg/joy.hpp"
+
+constexpr int64_t PUBLISH_PERIOD_MS = 50;
+constexpr int64_t JOY_TIMEOUT_MS = 200;
 
 PsCon_Node::PsCon_Node() : Node("pscon_node"){
   RCLCPP_INFO(this->get_logger(),"pscon node start");
@@ -35,6 +39,7 @@ PsCon_Node::~PsCon_Node(){
 
 void PsCon_Node::pscon_thread(){
   printf("thred start\r\n");
+  auto last_publish = std::chrono::steady_clock::now();
   while (running_ == true){
     std::this_thread::sleep_for(std::chrono::microseconds(10000));
     //[4]seqence [3]st_rx [2]st_ry [1]cross [0]bt
@@ -71,10 +76,20 @@ void PsCon_Node::pscon_thread(){
     uint8_t turn_speed_byte = (uint8_t)(turn_speed*100.0f);
     pub_print |= ((uint64_t)(turn_speed_byte&0xFF)<<40);
 
-    if (pub_print_pre != pub_print){
-      pub_print_pre = pub_print;
+    const auto now = std::chrono::steady_clock::now();
+    const auto last_joy_ns = last_joy_ns_.load();
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+    // /joy途絶時は送信を止める。
+    const bool joy_recent = last_joy_ns != 0 &&
+      std::chrono::nanoseconds(now_ns - last_joy_ns) <= std::chrono::milliseconds(JOY_TIMEOUT_MS);
+    const bool changed = pub_print_pre != pub_print;
+    if (joy_recent && (changed || now - last_publish >= std::chrono::milliseconds(PUBLISH_PERIOD_MS))){
       pub_msg.data = pub_print;
       publisher_->publish(pub_msg);
+      last_publish = now;
+    }
+    if (changed){
+      pub_print_pre = pub_print;
       print_byte_binary64(pub_print);
     }
     // printf("cross:%f\r\n",cross_bt);
@@ -82,6 +97,8 @@ void PsCon_Node::pscon_thread(){
 }
 
 void PsCon_Node::joy_callback(const sensor_msgs::msg::Joy::SharedPtr msg){
+  last_joy_ns_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now().time_since_epoch()).count());
   st_rx = msg->axes[4];
   st_ry = msg->axes[5];
   turn_st = msg->axes[6];

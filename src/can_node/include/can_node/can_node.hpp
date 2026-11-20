@@ -6,6 +6,8 @@
 #include <unistd.h>
 #include <cstring>
 #include <cstdint>
+#include <atomic>
+#include <chrono>
 #include <iostream>
 #include "std_msgs/msg/u_int64.hpp"
 #include "std_msgs/msg/u_int16.hpp"
@@ -55,19 +57,20 @@ private:
     uint8_t read_data[22];//読み込み込みデータ
 
     uint16_t fifo1_emp_address;//FIFO1空アドレス 12bit
-    uint8_t can_send_data[10];//CAN送信データ 8byte
+    uint8_t can_send_data[10] = {};//CAN送信データ 8byte
     uint16_t fifo2_readable_address;//FIFO2読むべきアドレス 12bit
-    uint8_t can_read_data[10];//CAN受信データ 8byte;
+    uint8_t can_read_data[10] = {};//CAN受信データ 8byte;
 
     float location[2] = {0,0};//位置座標{x,y}
 
     struct spi_ioc_transfer tr;
     int spi_fd;
     
-    uint8_t bt_data;//RT LT RB LB A B X Y
-    uint8_t cross_data;//左 右
+    std::atomic<int64_t> last_rx_ns_{0};
+    uint8_t bt_data = 0;//RT LT RB LB A B X Y
+    uint8_t cross_data = 0;//左 右
     uint8_t turn_speed_data;//旋回速度の大きさ(0〜100、bit40-47由来)
-    uint64_t ps_data;
+    uint64_t ps_data = 0;
     uint8_t sequence_data;
     Pos_data ball_pos; //ボール土台中心座標
     uint8_t ato_inturupt;//

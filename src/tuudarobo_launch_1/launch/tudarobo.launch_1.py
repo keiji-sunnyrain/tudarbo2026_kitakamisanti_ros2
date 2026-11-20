@@ -5,15 +5,15 @@ def generate_launch_description():
 
     return LaunchDescription([
         Node(
-            package='ps4con_node',
-            executable='ps4con_node',
-            name='ps4con_node'
+            package='pscon_node',
+            executable='pscon_node',
+            name='pscon_node'
         ),
 
         Node(
-            package='can_ps4_node',
-            executable='can_ps4_node',
-            name='can_ps4_node'
+            package='can_node',
+            executable='can_node',
+            name='can_manu_node'
         ),
 
         Node(
