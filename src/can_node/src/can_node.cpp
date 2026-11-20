@@ -50,26 +50,7 @@ void Can_Node::can_thread(){
   bool pscon_stale = false;
   while (running_ == true){
     std::this_thread::sleep_for(std::chrono::microseconds(10000));
-    // can_R(7);
-    // [1]0b00001111:完了返信
-    if (arm_send_ok==1 && (((can_read_data[0]&0xFF)==0b00000011)||((can_read_data[0]&0xFF)==0b00001100)) && ((can_read_data[1]&0xFF)==0b00001111)){
-      printf("arm_ok\r\n");
-      arm_send_ok = 0;
-      can_read_data[0]=0x00;
-      can_read_data[1]=0x00;
-    }
-    // [0]0b01100000:足回り(f446re_motor_run)→ラズパイ オドメトリ報告(R/L/Bのパルス差分、int16×3)
-    else if ((can_read_data[0]&0xFF) == 0b01100000){
-      int16_t dR = (int16_t)(((can_read_data[1]&0xFF) << 8) | (can_read_data[2]&0xFF));
-      int16_t dL = (int16_t)(((can_read_data[3]&0xFF) << 8) | (can_read_data[4]&0xFF));
-      int16_t dB = (int16_t)(((can_read_data[5]&0xFF) << 8) | (can_read_data[6]&0xFF));
-      auto wheel_msg = std_msgs::msg::Int16MultiArray();
-      wheel_msg.data = {dR, dL, dB};
-      wheel_delta_pub_->publish(wheel_msg);
-      can_read_data[0] = 0x00;
-    }
     // -------------足回り---------------
-    // 各軸をクランプ・不感帯処理し、並進と旋回を同時に送る。
     const auto data = ps_data;
     const auto normalize_axis = [](int value){
       value = std::max(-100, std::min(100, value));
