@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cstring>
 #include <cstdint>
 #include <iostream>
@@ -14,6 +15,7 @@
 #include "geometry_msgs/msg/point_stamped.hpp"
 
 constexpr int64_t PSCON_TIMEOUT_MS = 200;
+constexpr int AXIS_DEADBAND = 5;
 
 Can_Node::Can_Node() : Node("can_manu_node"){
   RCLCPP_INFO(this->get_logger(),"Can_manu node start");
@@ -41,9 +43,10 @@ void Can_Node::can_thread(){
   printf("thred start\r\n");
   MCP2517FD_set();
   printf("setted!\r\n");
-  can_send_data[0] = 0x00;
-  can_send_data[1] = 0x00;
-  can_send_data[2] = 0x00;
+  can_send_data[0] = 0x0F;
+  can_send_data[1] = 100;
+  can_send_data[2] = 100;
+  can_send_data[3] = 100;
   arm_send_ok = 0;
   bool pscon_stale = false;
   while (running_ == true){
@@ -67,31 +70,21 @@ void Can_Node::can_thread(){
       can_read_data[0] = 0x00;
     }
     // -------------足回り---------------
-    // [0]0b11110000:移動 0b11110001:回転 0b00110001:lider補正 
-    if ((cross_data&0b00000011) != 0b00000000){
-      can_send_data[0] = 0b11110001;
-      can_send_data[1] = cross_data;
-      // can_send_data[2] = turn_speed_data;//旋回速度の大きさ(0〜100)。STM32側は0の時は従来の固定速度にフォールバック
-      if (((bt_data>>7)&0b00000001) == 0b00000001){
-        can_send_data[2] = 0x02;
-      }
-      else{
-        can_send_data[2] = 0x01;
-      }
-    }
-    else{
-      if (abs((int)(int8_t)((ps_data>>(8*2)) & 0xFF)) > 20 || abs((int)(int8_t)((ps_data>>(8*3)) & 0xFF)) > 20){ //25→20
-        can_send_data[0] = 0b11110000;
-        can_send_data[1] = ((ps_data>>(8*2)) & 0xFF);//y
-        can_send_data[2] = ((ps_data>>(8*3)) & 0xFF);//x
-      }
-      else{
-        // 停止命令
-        can_send_data[0] = 0b00110000;
-        can_send_data[1] = 0b00000000;
-        can_send_data[2] = 0b00000000;
-      }
-    }
+    // 各軸をクランプ・不感帯処理し、並進と旋回を同時に送る。
+    const auto data = ps_data;
+    const auto normalize_axis = [](int value){
+      value = std::max(-100, std::min(100, value));
+      return abs(value) <= AXIS_DEADBAND ? 0 : value;
+    };
+    const int x = normalize_axis((int8_t)((data>>24) & 0xFF));
+    const int y = normalize_axis((int8_t)((data>>16) & 0xFF));
+    const int turn_speed = (data>>40) & 0xFF;
+    const int w = normalize_axis((data & (1ULL<<8)) ? turn_speed :
+      (data & (1ULL<<9)) ? -turn_speed : 0);
+    can_send_data[0] = (x == 0 && y == 0 && w == 0) ? 0x0F : 0xF0;
+    can_send_data[1] = x + 100;
+    can_send_data[2] = y + 100;
+    can_send_data[3] = w + 100;
     const auto last_rx_ns = last_rx_ns_.load();
     const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
       std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -106,12 +99,12 @@ void Can_Node::can_thread(){
       pscon_stale = stale;
     }
     if (stale){
-      can_send_data[0] = 0b00110000;
-      can_send_data[1] = 0;
-      can_send_data[2] = 0;
+      can_send_data[0] = 0x0F;
+      can_send_data[1] = 100;
+      can_send_data[2] = 100;
+      can_send_data[3] = 100;
     }
-    can_T(MOTORDRIVER4_STEER, 3);
-    can_T(MOTORDRIVER4_RUN, 3);
+    can_T(MOTORDRIVER4_STEER, 4);
   }
 }
 
