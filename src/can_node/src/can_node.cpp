@@ -43,11 +43,10 @@ void Can_Node::can_thread(){
   printf("thred start\r\n");
   MCP2517FD_set();
   printf("setted!\r\n");
-  can_send_data[0] = 0x0F;
+  can_send_data[0] = 0b11110000;
   can_send_data[1] = 100;
   can_send_data[2] = 100;
   can_send_data[3] = 100;
-  arm_send_ok = 0;
   bool pscon_stale = false;
   while (running_ == true){
     std::this_thread::sleep_for(std::chrono::microseconds(10000));
@@ -81,29 +80,9 @@ void Can_Node::can_thread(){
     const int turn_speed = (data>>40) & 0xFF;
     const int w = normalize_axis((data & (1ULL<<8)) ? turn_speed :
       (data & (1ULL<<9)) ? -turn_speed : 0);
-    can_send_data[0] = (x == 0 && y == 0 && w == 0) ? 0x0F : 0xF0;
     can_send_data[1] = x + 100;
     can_send_data[2] = y + 100;
     can_send_data[3] = w + 100;
-    const auto last_rx_ns = last_rx_ns_.load();
-    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now().time_since_epoch()).count();
-    const bool stale = last_rx_ns == 0 || now_ns - last_rx_ns > PSCON_TIMEOUT_MS * 1000000;
-    if (stale != pscon_stale){
-      if (stale){
-        RCLCPP_WARN(this->get_logger(),"pscon_data timeout: stop");
-      }
-      else{
-        RCLCPP_INFO(this->get_logger(),"pscon_data resumed");
-      }
-      pscon_stale = stale;
-    }
-    if (stale){
-      can_send_data[0] = 0x0F;
-      can_send_data[1] = 100;
-      can_send_data[2] = 100;
-      can_send_data[3] = 100;
-    }
     can_T(MOTORDRIVER4_STEER, 4);
   }
 }
